@@ -84,6 +84,8 @@ def verify(scene,actual):
         for n in actual_objects:
             rec=scene['records'].get(n['id'])
             if rec is None:errors.append({'scope':scope,'reason':'Unmapped SU object','actual':n});continue
+            if 'display_name' in rec and n['name']!=rec['display_name']:
+                errors.append({'id':n['id'],'reason':'Outliner object name mismatch','expected':rec['display_name'],'actual':n['name']})
             if rec['kind']=='instance':
                 want=np.array(rec['transform']);want[:3,3]*=scene['unit_mm']
                 error=float(np.max(abs(want-np.asarray(n['transform_mm']))))
@@ -108,11 +110,17 @@ def verify(scene,actual):
             if n['kind']!='rhino_group':continue
             g=groups.get(n['id']);members=sorted(x['id'] for x in flatten(g.get('children',[])) if x['kind'] in ['object','instance']) if g else []
             wanted=sorted(oid for oid in n['source_members'] if not scene['records'][oid].get('failed'))
+            if 'display_name' in n and (not g or g['name']!=n['display_name']):
+                errors.append({'scope':scope,'reason':'Outliner group name mismatch','expected':n['display_name']})
             if members!=wanted:errors.append({'scope':scope,'group':n['name'],'reason':'Group descendant membership mismatch','expected':wanted,'actual':members})
             group_checks.append({'scope':scope,'group':n['name'],'members':members,'passed':members==wanted})
     scope_check('model',scene['root'],actual['root'])
     for did,d in scene['definitions'].items():
-        if did in actual['definitions']:scope_check(did,d['nodes'],actual['definitions'][did]['nodes'])
+        if did in actual['definitions']:
+            definition=actual['definitions'][did]
+            if 'display_name' in d and definition['name']!=d['display_name']:
+                errors.append({'id':did,'reason':'Outliner component definition name mismatch','expected':d['display_name'],'actual':definition['name']})
+            scope_check(did,d['nodes'],definition['nodes'])
     return {'passed':not errors,'errors':errors,'checked':checked,'group_checks':group_checks,'definition_count':len(actual['definitions']),
             'roundtrip_bounds_tolerance_mm':max(1e-5,scene['report']['tolerance_mm']*.1),
             'api_version':actual['api_version'],'display_unit_code':actual['display_unit_code']}

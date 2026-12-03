@@ -25,6 +25,18 @@ python src/convert.py input.3dm -o output.skp
 
 Choose a fresh output path. A successful run writes the requested SKP. If checks fail, the converter returns exit code 2 and writes reports and the diagnostic SKP to a sibling review directory; it does not label that copy a verified export. Review the marked file and reports before use.
 
+## Delivery preflight and Outliner names
+
+Preserves meaningful source labels. Unnamed or generated group and component labels use a meaningful layer or component label when available, otherwise neutral Part/Assembly labels. A suffix distinguishes siblings when needed. Geometry type prefixes and shortened source identifiers are not used as display names. The converter keeps the source IDs and mapping metadata for audit; this is not a provenance scrub or native SketchUp remodel.
+
+```sh
+python src/convert.py input.3dm --preflight
+python src/convert.py input.3dm -o output.skp --linework omit
+# Or pass --linework keep to include the reference curves you actually want.
+```
+
+Preflight is read-only and lists standalone curve objects by layer, including hidden references and curves inside blocks. Without a keep/omit choice, an input containing standalone curves stops before writing any output. Omitting them does not remove edges bounding faces, and it removes groups or blocks that become empty solely because of the omission. The input file is not edited. Standalone lines can also be intentional geometry: review the list before choosing. If you want a subset, curate it in a separate Rhino input first. A successful export reopens the SKP and checks group and component labels as well as geometry.
+
 ## Limits
 
 A saved-file check is **not** a mouse-over test: results depend on SketchUp’s editing context and native Push/Pull behavior. The converter is not lossless. Text, dimensions and hatches are not supported; invalid trims, some curved or complex surfaces, and tiny features can be omitted, approximated or fail verification. It does not automatically weld or flatten geometry merely to make a warning go away.

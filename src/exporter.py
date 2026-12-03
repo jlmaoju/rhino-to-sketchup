@@ -4,6 +4,7 @@ from pathlib import Path
 from runtime import np
 from su_sdk import *
 from face_provenance import attach as attach_face_provenance
+from delivery_policy import apply as apply_delivery_policy
 bind('SUFaceSetFrontMaterial',[Ref,Ref]);bind('SUFaceSetBackMaterial',[Ref,Ref])
 SUEdgeToDrawingElement=bind('SUEdgeToDrawingElement',[Ref],Ref)
 
@@ -12,6 +13,9 @@ def su_transform(matrix_model,unit_mm):
     return Transform((C.c_double*16)(*m.T.reshape(-1).tolist()))
 
 def write_skp(scene,dest):
+    # Enforce the same rules for callers that invoke the writer directly.
+    if 'delivery_names' not in scene['report']:
+        apply_delivery_policy(scene, None)
     dest=Path(dest)
     if dest.exists():raise FileExistsError('Refusing to overwrite '+str(dest))
     m=Model();unit_mm=scene['unit_mm'];report=scene['report'];definitions={};def_entities={}
@@ -36,7 +40,7 @@ def write_skp(scene,dest):
             layer_materials[layer]=stock_mat
         for did in scene['definition_order']:
             d=scene['definitions'][did];ref=new('ComponentDefinition')
-            call('SUComponentDefinitionSetName',ref,(d['name'] or 'Block_'+did[:8]).encode())
+            call('SUComponentDefinitionSetName',ref,(d.get('display_name') or d['name'] or 'Assembly').encode())
             call('SUModelAddComponentDefinitions',m.ref,1,(Ref*1)(ref))
             metadata(SUComponentDefinitionToEntity(ref),{'kind':'block_definition','rhino_definition_id':did,'name':d['name']})
             definitions[did]=ref;def_entities[did]=getref('SUComponentDefinitionGetEntities',ref)
@@ -44,7 +48,7 @@ def write_skp(scene,dest):
         def emit(nodes,parent,scope):
             for node in nodes:
                 if node['kind']=='rhino_group':
-                    group,entities=m.group(parent,node['name'])
+                    group,entities=m.group(parent,node.get('display_name',node['name']))
                     metadata(SUGroupToEntity(group),{'kind':'rhino_group','rhino_group_id':node['id'],'scope':scope,'source_members':json.dumps(node['source_members'])})
                     emit(node['children'],entities,scope)
                     continue
@@ -56,14 +60,14 @@ def write_skp(scene,dest):
                     if rec['kind']=='instance':
                         instance=Ref();call('SUComponentDefinitionCreateInstance',definitions[rec['definition']],C.byref(instance))
                         call('SUEntitiesAddInstance',parent,instance,None)
-                        call('SUComponentInstanceSetName',instance,rec['name'].encode())
+                        call('SUComponentInstanceSetName',instance,rec.get('display_name',rec['name']).encode())
                         tr=su_transform(rec['transform'],unit_mm);call('SUComponentInstanceSetTransform',instance,C.byref(tr))
                         de=SUComponentInstanceToDrawingElement(instance);en=SUComponentInstanceToEntity(instance)
                         call('SUDrawingElementSetLayer',de,tags[rec['layer']])
                         if mat:call('SUDrawingElementSetMaterial',de,mat)
                     else:
                         layer_material=layer_materials.get(rec['layer'])
-                        group,entities=m.group(parent,rec['name'],tags[rec['layer']],layer_material or mat)
+                        group,entities=m.group(parent,rec.get('display_name',rec['name']),tags[rec['layer']],layer_material or mat)
                         de=SUGroupToDrawingElement(group);en=SUGroupToEntity(group)
                         geo=rec['geometry'];vertices=np.asarray(geo['vertices'])*unit_mm
                         edge_pairs=set(tuple(sorted((ring[i],ring[(i+1)%len(ring)]))) for f in geo['faces'] for ring in f for i in range(len(ring)))

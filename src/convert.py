@@ -8,6 +8,7 @@ from pathlib import Path
 import argparse, json, math, os, shutil, sys, time, traceback
 from datetime import datetime, timezone
 from scene import read_scene, digest
+from delivery_policy import apply as apply_delivery_policy, collect_linework, CHOICES
 from exporter import write_skp
 from inspect_skp import inspect, verify
 from pushpull_gate import audit, RULE_VERSION
@@ -24,14 +25,23 @@ def dump(path, value):
     Path(path).write_text(json.dumps(clean(value),ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf8')
 
 
-def run(source, destination, tolerance_mm=.1, max_grid=256, appearance='white', layer_materials=None, unmarked_review=False):
+def run(source, destination, tolerance_mm=.1, max_grid=256, appearance='white', layer_materials=None, unmarked_review=False, linework=None):
     source=Path(source).expanduser().resolve();dest=Path(destination).expanduser().resolve()
     folder=dest.with_name(dest.stem+'_检查')
     if source==dest or dest.exists() or folder.exists():raise FileExistsError('Refusing to overwrite input, output or an existing inspection run')
     if not source.is_file():raise FileNotFoundError(str(source))
     if not math.isfinite(tolerance_mm) or tolerance_mm<=0 or not 4<=max_grid<=512:raise ValueError('Invalid tolerance or mesh subdivision limit')
     if dest.suffix.lower()!='.skp':raise ValueError('Output must end in .skp')
-    folder.mkdir(parents=True);start=time.perf_counter();source_stat=source.stat();source_hash=digest(source)
+    start=time.perf_counter();source_stat=source.stat();source_hash=digest(source)
+    inventory=collect_linework(source)
+    if inventory['standalone_curve_count'] and linework is None:
+        result={'status':'needs_linework_decision','qualified_output':None,
+                'message':'Standalone curves found. Review the inventory, then choose --linework keep or omit.',
+                'linework_preflight':inventory}
+        print(json.dumps(result,ensure_ascii=False,indent=2))
+        return result
+    folder.mkdir(parents=True)
+    dump(folder/'纯线预检.json',inventory)
     snapshot=folder/'输入快照_不改原件.3dm';shutil.copy2(source,snapshot)
     report={'status':'blocked','qualified_output':None,'requested_output':str(dest),'source':str(source),
         'source_sha256':source_hash,'source_snapshot':str(snapshot),'gate_rule_version':RULE_VERSION,'failures':[]}
@@ -41,6 +51,7 @@ def run(source, destination, tolerance_mm=.1, max_grid=256, appearance='white', 
             raise RuntimeError('Source changed while snapshotting; start a new run from a stable save')
         print('提取源几何并恢复可安全直接输出的平面…',flush=True)
         scene=read_scene(snapshot,tolerance_mm,max_grid);scene['source']=str(source)
+        apply_delivery_policy(scene,linework)
         scene['appearance']='source';scene['faces_white']=appearance=='white'
         if layer_materials:
             unknown=set(layer_materials)-set(scene['tags'])
@@ -113,7 +124,13 @@ def main():
                    help='Apply a local SketchUp material to faces on this exact Rhino layer; repeat for additional layers.')
     p.add_argument('--unmarked-review',action='store_true',
                    help='If unverified, also save a cleanly styled review SKP without removing verification warnings.')
-    a=p.parse_args();dest=a.output or a.input.with_name(a.input.stem+'_已检查.skp')
+    p.add_argument('--preflight',action='store_true',help='Report standalone curves without creating any files')
+    p.add_argument('--linework',choices=CHOICES,help='Required when standalone curves exist: retain or omit')
+    a=p.parse_args()
+    if a.preflight:
+        print(json.dumps(collect_linework(a.input.expanduser()),ensure_ascii=False,indent=2))
+        return 0
+    dest=a.output or a.input.with_name(a.input.stem+'_已检查.skp')
     layer_materials={}
     for spec in a.layer_material:
         layer,sep,file=spec.partition('=')
@@ -126,7 +143,7 @@ def main():
         i=2
         while dest.exists() or dest.with_name(dest.stem+'_检查').exists():
             dest=a.input.with_name(a.input.stem+'_已检查_'+str(i)+'.skp');i+=1
-    try:r=run(a.input,dest,a.tolerance_mm,a.max_grid,a.appearance,layer_materials,a.unmarked_review)
+    try:r=run(a.input,dest,a.tolerance_mm,a.max_grid,a.appearance,layer_materials,a.unmarked_review,linework=a.linework)
     except Exception as exc:p.exit(2,str(exc)+'\n')
     return 0 if r['status']=='passed_declared_checks' else 2
 

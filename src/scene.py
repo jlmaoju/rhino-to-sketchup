@@ -34,7 +34,7 @@ def read_scene(path,tolerance_mm=.1,max_grid=256):
     for oid,obj in objs.items():
         a=obj.Attributes;g=obj.Geometry;layer=layer_info(a.LayerIndex);tags[layer['name']]=layer
         color=None if a.ColorSource==rh.ObjectColorSource.ColorFromParent else list(a.ObjectColor[:3]) if a.ColorSource==rh.ObjectColorSource.ColorFromObject else layer['color']
-        rec={'id':oid,'name':a.Name or type(g).__name__+'_'+oid[:8],'rhino_type':type(g).__name__,
+        rec={'id':oid,'name':a.Name or type(g).__name__+'_'+oid[:8],'rhino_type':type(g).__name__,'source_name':a.Name or '', 'line_only':isinstance(g,rh.Curve),
              'layer':layer['name'],'hidden':not a.Visible,'color':color,'group_indices':list(a.GetGroupList()),
              'user_strings':{},'kind':'instance' if isinstance(g,rh.InstanceReference) else 'object'}
         if rec['kind']=='instance':
